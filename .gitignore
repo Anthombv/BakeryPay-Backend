@@ -1,0 +1,12 @@
+BakeryPay.Backend/bin/
+BakeryPay.Backend/obj/
+BakeryPay.Backend/uploads/
+*.user
+*.suo
+*.cache
+*.log
+.vs/
+facial_engine/
+BakeryPay.Backend.UnitTests
+BakeryPay.BiometricComplianceTests
+BakeryPay.BiometricEvaluation
