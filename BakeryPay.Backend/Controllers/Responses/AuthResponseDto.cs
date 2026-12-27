@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BakeryPay.Backend.DTOs.Auth;
 
 public class AuthResponseDto
@@ -18,4 +20,7 @@ public class AuthResponseDto
     public bool HasAcceptedPolicies { get; set; }
     public bool MustChangePassword { get; set; }
     public decimal? FacialSimilarityPercent { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public byte[]? FacialInterchangeRecord { get; set; }
 }

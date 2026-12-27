@@ -81,6 +81,7 @@ public class AuthController : ControllerBase
 
     [Authorize]
     [HttpPost("register-facial")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> RegisterFacial([FromBody] RegisterFacialBiometricRequestDto request, CancellationToken cancellationToken)
     {
         var userId = GetCurrentUserId();

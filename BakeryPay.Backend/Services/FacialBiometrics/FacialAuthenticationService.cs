@@ -40,10 +40,22 @@ public sealed class FacialAuthenticationService : IFacialAuthenticationService
     public async Task<ServiceResult<AuthResponseDto>> RegisterAsync(Guid userId, RegisterFacialBiometricRequestDto request, CancellationToken cancellationToken = default)
     {
         var user = await _users.GetByIdAsync(userId, cancellationToken);
-        if (user is null) return ServiceResult<AuthResponseDto>.Fail("Usuario no encontrado.");
+        if (user is null || !user.IsActive) return ServiceResult<AuthResponseDto>.Fail("Usuario no disponible.");
 
         FacialTemplate template;
-        try { template = CreateTemplate(request.ImageBase64); }
+        byte[]? interchangeRecord = null;
+        try
+        {
+            // Recupera el JPEG enviado por la app. InsightFace genera el vector para futuros inicios de sesión.
+            var image = DecodeImage(request.ImageBase64);
+            template = _recognition.CreateTemplate(image);
+            if (request.ExportInterchangeRecord)
+            {
+                // Empaqueta el JPEG original con su cabecera y verifica el registro antes de guardar el enrolamiento.
+                interchangeRecord = BasicFaceInterchangeRecord.Create(image, template.EstimatedHeadWidth);
+                BasicFaceInterchangeRecord.ReadImage(interchangeRecord);
+            }
+        }
         catch (InvalidOperationException ex) { return ServiceResult<AuthResponseDto>.Fail(ex.Message); }
         catch (Exception ex)
         {
@@ -58,6 +70,7 @@ public sealed class FacialAuthenticationService : IFacialAuthenticationService
             await _profiles.AddAsync(profile, cancellationToken);
         }
 
+        // En la base se guarda el vector protegido que se usará para comparar el rostro en el login.
         profile.ProtectedTemplate = _protector.Protect(template.Embedding);
         profile.TemplateAlgorithm = _templateAlgorithm;
         profile.TemplateVersion = _templateVersion;
@@ -70,7 +83,9 @@ public sealed class FacialAuthenticationService : IFacialAuthenticationService
             _profiles.Update(profile);
         }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return ServiceResult<AuthResponseDto>.Ok(_jwt.GenerateToken(user), "Reconocimiento facial registrado correctamente.");
+        var response = _jwt.GenerateToken(user);
+        response.FacialInterchangeRecord = interchangeRecord;
+        return ServiceResult<AuthResponseDto>.Ok(response, "Reconocimiento facial registrado correctamente.");
     }
 
     public async Task<ServiceResult<AuthResponseDto>> LoginAsync(FacialLoginRequestDto request, CancellationToken cancellationToken = default)
@@ -81,7 +96,7 @@ public sealed class FacialAuthenticationService : IFacialAuthenticationService
         if (profile is null) return ServiceResult<AuthResponseDto>.Fail("No existe un registro facial activo para este usuario.");
 
         FacialTemplate presented;
-        try { presented = CreateTemplate(request.ImageBase64); }
+        try { presented = _recognition.CreateTemplate(DecodeImage(request.ImageBase64)); }
         catch (InvalidOperationException ex) { return ServiceResult<AuthResponseDto>.Fail(ex.Message); }
         catch (Exception ex)
         {
@@ -102,7 +117,7 @@ public sealed class FacialAuthenticationService : IFacialAuthenticationService
         return ServiceResult<AuthResponseDto>.Ok(response, $"Autenticación facial exitosa. Coincidencia: {response.FacialSimilarityPercent:N2}%.");
     }
 
-    private FacialTemplate CreateTemplate(string imageBase64)
+    private byte[] DecodeImage(string imageBase64)
     {
         if (string.IsNullOrWhiteSpace(imageBase64))
             throw new InvalidOperationException("La imagen facial es obligatoria.");
@@ -113,7 +128,7 @@ public sealed class FacialAuthenticationService : IFacialAuthenticationService
             if (imageBytes.Length == 0 || imageBytes.Length > _maximumImageBytes)
                 throw new InvalidOperationException($"La imagen facial debe tener entre 1 byte y {_maximumImageBytes} bytes.");
 
-            return _recognition.CreateTemplate(imageBytes);
+            return imageBytes;
         }
         catch (FormatException) { throw new InvalidOperationException("La imagen facial debe estar codificada en Base64."); }
     }

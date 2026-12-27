@@ -7,11 +7,13 @@ namespace BakeryPay.Backend.Services.FacialBiometrics;
 public sealed class InsightFaceRecognitionService : IFacialRecognitionService
 {
     private readonly string _scriptPath;
+    private readonly string _runtimePath;
     private readonly ILogger<InsightFaceRecognitionService> _logger;
 
     public InsightFaceRecognitionService(IWebHostEnvironment environment, ILogger<InsightFaceRecognitionService> logger)
     {
         _scriptPath = Path.Combine(environment.ContentRootPath, "..", "facial_engine", "face_engine.py");
+        _runtimePath = Path.GetFullPath(Path.Combine(environment.ContentRootPath, "..", "facial_engine", "runtime"));
         _logger = logger;
     }
 
@@ -30,6 +32,7 @@ public sealed class InsightFaceRecognitionService : IFacialRecognitionService
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(_scriptPath)!
         };
+        ConfigurePythonRuntime(startInfo);
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("No se pudo iniciar el motor facial local.");
         process.StandardInput.Write(request);
         process.StandardInput.Close();
@@ -64,7 +67,7 @@ public sealed class InsightFaceRecognitionService : IFacialRecognitionService
         }
         var bytes = new byte[result.Embedding.Length * sizeof(float)];
         for (var i = 0; i < result.Embedding.Length; i++) BitConverter.GetBytes(result.Embedding[i]).CopyTo(bytes, i * sizeof(float));
-        return new FacialTemplate(bytes, 1m);
+        return new FacialTemplate(bytes, 1m) { EstimatedHeadWidth = result.EstimatedHeadWidth };
     }
 
     public double CalculateSimilarity(byte[] a, byte[] b)
@@ -76,5 +79,23 @@ public sealed class InsightFaceRecognitionService : IFacialRecognitionService
     }
 
     public bool IsMatch(byte[] a, byte[] b) => CalculateSimilarity(a, b) >= .45;
-    private sealed class InsightFaceResult { public float[]? Embedding { get; set; } public string? Error { get; set; } }
+
+    private void ConfigurePythonRuntime(ProcessStartInfo startInfo)
+    {
+        if (!Directory.Exists(_runtimePath))
+            throw new InvalidOperationException("No se encontró el runtime local de InsightFace (facial_engine/runtime). Consulte facial_engine/README.md.");
+
+        startInfo.Environment.TryGetValue("PYTHONPATH", out var currentPythonPath);
+        startInfo.Environment["PYTHONPATH"] = string.IsNullOrWhiteSpace(currentPythonPath)
+            ? _runtimePath
+            : _runtimePath + Path.PathSeparator + currentPythonPath;
+        startInfo.Environment["BAKERYPAY_FACE_MODEL_ROOT"] = _runtimePath;
+    }
+
+    private sealed class InsightFaceResult
+    {
+        public float[]? Embedding { get; set; }
+        public double? EstimatedHeadWidth { get; set; }
+        public string? Error { get; set; }
+    }
 }
